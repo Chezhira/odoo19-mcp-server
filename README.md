@@ -1,6 +1,6 @@
 # odoo19-mcp-server
 
-A Model Context Protocol (MCP) server that connects Claude Desktop and Claude Code directly to an Odoo 19 general ledger. Ask Claude natural language questions about your chart of accounts, trial balance, journal entries, and outstanding items — across multiple companies in a single Odoo database.
+A Model Context Protocol (MCP) server that connects Claude Desktop and Claude Code directly to an Odoo 19 general ledger. Ask Claude natural language questions about your chart of accounts, trial balance, journal entries, aging, VAT, cash flow, and partner statements — across multiple companies in a single Odoo database.
 
 Built with [FastMCP](https://github.com/jlowin/fastmcp) and Odoo's XML-RPC API.
 
@@ -15,16 +15,23 @@ Instead of logging into Odoo and navigating reports manually, you can ask Claude
 > *"Give me the full ledger for account 13300001 from January to March 2025"*
 > *"Show all unreconciled items on our AR account as at today"*
 > *"Pull the full detail for journal entry MISC/2025/00001"*
+> *"Show me AR aging as at today — top 10 partners by outstanding balance"*
+> *"What is the intercompany balance between company 1 and company 9?"*
+> *"Give me the VAT summary for Q4 2025"*
+> *"Show cash flow movements for January 2025"*
+> *"Pull the full statement for partner Acme Ltd as at today"*
 
-Claude calls the MCP tools, queries Odoo live via XML-RPC, and returns formatted results in the chat.
+Claude calls the MCP tools, queries Odoo live via XML-RPC, and returns formatted results directly in the chat.
 
 ---
 
 ## Tools
 
+### Core GL tools
+
 | Tool | Description |
 |------|-------------|
-| `list_companies` | List all companies in the database with their IDs and currencies. Start here. |
+| `list_companies` | List all companies in the database with IDs and currencies. Start here. |
 | `search_accounts` | Search the chart of accounts by code prefix or name keyword. |
 | `get_trial_balance` | Period trial balance with debit, credit, and net balance per account. |
 | `get_account_ledger` | Full GL drill-down for one account with running balance, in date order. |
@@ -32,7 +39,18 @@ Claude calls the MCP tools, queries Odoo live via XML-RPC, and returns formatted
 | `get_journal_entry` | Full detail for a journal entry by reference name (e.g. `MISC/2025/00001`). |
 | `get_outstanding_items` | All unreconciled posted items on a reconcilable account as at a date. |
 
-All tools accept an optional `company_id` parameter for multi-company filtering. Run `list_companies` first to get the correct IDs.
+### Extended tools
+
+| Tool | Description |
+|------|-------------|
+| `get_aged_receivables` | AR aging buckets by partner (Current, 1-30, 31-60, 61-90, 91-120, 120+). Useful for collections prioritisation. |
+| `get_intercompany_balance` | Net intercompany position between two entities with mismatch flag. Useful for pre-consolidation recon. |
+| `get_vat_summary` | VAT control account movements for a period with net payable/refundable position. Useful for TRA filing reconciliation. |
+| `get_cashflow_period` | Opening balance, inflows, outflows, and closing balance per bank/cash account for a period. |
+| `get_partner_statement` | Full outstanding AR/AP statement for one partner — invoices, payments, credit notes. |
+
+All tools accept an optional `company_id` parameter for multi-company filtering.
+Run `list_companies` first to get the correct IDs.
 
 ---
 
@@ -60,7 +78,7 @@ cd odoo19-mcp-server
 pip install -r requirements.txt
 ```
 
-`mcp[cli]` and `python-dotenv` are the only dependencies. Odoo XML-RPC uses Python's standard library `xmlrpc.client`.
+`mcp[cli]` and `python-dotenv` are the only dependencies. Odoo XML-RPC uses Python's standard library `xmlrpc.client` — no additional packages needed.
 
 ### 3. Configure credentials
 
@@ -85,7 +103,7 @@ ODOO_PASSWORD=your_password
 npx @modelcontextprotocol/inspector python server.py
 ```
 
-Opens at `http://localhost:5173`. Click **Connect → Tools → list_companies → Run**. You should see your companies returned.
+Opens at `http://localhost:5173`. Click **Connect → Tools → list_companies → Run**. You should see your companies returned immediately.
 
 ---
 
@@ -120,6 +138,8 @@ You can also find it via **Claude Desktop → Settings → Developer → Edit Co
 }
 ```
 
+> **Windows note:** Use the full Python executable path if `python` resolves to the Microsoft Store stub. Find it with `(Get-Command python).Source` in PowerShell.
+
 Fully quit and restart Claude Desktop. The `odoo-gl` server will appear under **Settings → Developer → Local MCP servers** and in the **+** menu in the chat input.
 
 ---
@@ -148,7 +168,7 @@ Claude Desktop / Claude Code
         │  XML-RPC 2.0
         ▼
   Odoo 19
-  (account.move.line, account.account, account.move, res.company)
+  (account.move.line, account.account, account.move, res.company, res.partner)
 ```
 
 The server is stateless. Each tool call is an independent XML-RPC request. Authentication uses a single UID cached for the process lifetime.
@@ -157,48 +177,33 @@ The server is stateless. Each tool call is an independent XML-RPC request. Authe
 
 ## Extending
 
-To add a new tool, add a `@mcp.tool()` decorated function to `server.py`. FastMCP automatically generates the JSON schema from Python type hints and the docstring — no manual schema definition needed.
+To add a new tool, add a `@mcp.tool()` decorated function to `server.py`. FastMCP automatically generates the JSON schema from Python type hints and the docstring.
 
 ```python
 @mcp.tool()
 def my_new_tool(account_code: str, company_id: Optional[int] = None) -> str:
     """
-    Describe what this tool does here — Claude reads this description
-    to decide when to call the tool.
+    Describe what this tool does — Claude reads this to decide when to call it.
     """
     # your XML-RPC logic here
     ...
 ```
-
-### Suggested next tools
-
-| Tool | Use case |
-|------|----------|
-| `get_aged_receivables` | AR aging buckets by partner — collections prioritisation |
-| `get_intercompany_balance` | Balance between two entities — intercompany recon |
-| `get_vat_summary` | VAT control account vs filing — tax reconciliation |
-| `get_cashflow_period` | Operating cash movements — liquidity monitoring |
-| `get_partner_statement` | Full AR/AP statement for one partner |
 
 ---
 
 ## Troubleshooting
 
 **Authentication failed**
-- Verify credentials with: `curl -X POST https://your-odoo.com/xmlrpc/2/common ...`
-- Check the DB name exactly — on self-hosted Odoo it is often not what you expect. Use `POST /web/database/list` to retrieve it.
+- Verify the DB name exactly — on self-hosted Odoo use `POST /web/database/list` to retrieve it.
+- Check that the user account is not archived in Odoo.
 
 **`No module named 'mcp'`**
-- Use `python -m pip install "mcp[cli]"` rather than `pip install` to ensure you install into the correct Python environment.
+- Use `python -m pip install "mcp[cli]"` to install into the correct Python environment.
 - In the Claude Desktop config, use the full path to your Python executable rather than just `"python"`.
 
 **Server not appearing in Claude Desktop**
-- The Windows Store version of Claude Desktop uses a non-standard config path — see the table above.
+- The Windows Store version uses a non-standard config path — see the table above.
 - After editing the config, fully quit Claude Desktop from the system tray before reopening.
-
-**`<boolean>0</boolean>` from XML-RPC authenticate**
-- Wrong password, or the user account is archived in Odoo.
-- Some self-hosted instances require the login field rather than email — check Settings → Users.
 
 ---
 

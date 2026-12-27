@@ -16,6 +16,7 @@ Tools:
 Transport: stdio (for Claude Desktop / Claude Code)
 """
 
+from decimal import Decimal
 import os
 import xmlrpc.client
 from datetime import date, datetime
@@ -93,7 +94,7 @@ def _date_domain(date_from: Optional[str], date_to: Optional[str],
 
 def _fmt(val) -> str:
     """Format floats cleanly."""
-    if isinstance(val, float):
+    if isinstance(val, (float, Decimal)):
         return f"{val:,.2f}"
     return str(val)
 
@@ -154,7 +155,7 @@ def search_accounts(
         query:        Account code prefix (e.g. "121") or name keyword
                       (e.g. "receivable"). Case-insensitive.
         company_id:   Filter to one company (use list_companies to get ids).
-                      Omit for all companies.
+                      Mixed-company reports require an explicit company.
         account_type: Optional Odoo account type filter, e.g. "asset_receivable",
                       "liability_payable", "income", "expense".
 
@@ -213,7 +214,7 @@ def get_trial_balance(
     Args:
         date_from:            Period start date, format YYYY-MM-DD.
         date_to:              Period end date, format YYYY-MM-DD.
-        company_id:           Filter to one company. Omit for all companies.
+        company_id:           Filter to one company. Mixed-company reports require an explicit company.
         account_code_prefix:  Optional — restrict to accounts whose code starts
                               with this prefix (e.g. "12" for all assets,
                               "41" for revenue).
@@ -231,16 +232,26 @@ def get_trial_balance(
     if account_code_prefix:
         domain.append(["account_id.code", "=like", f"{account_code_prefix}%"])
 
-    lines_data = _call(
-        "account.move.line", "search_read", domain,
-        {
-            "fields": [
-                "account_id", "debit", "credit",
-                "company_id", "currency_id"
-            ],
-            "limit": 5000,
-        }
-    )
+    expected = _call("account.move.line", "search_count", domain)
+    lines_data = []
+    previous = 0
+    while len(lines_data) < expected:
+        limit = min(1000, expected - len(lines_data))
+        page = _call("account.move.line", "search_read", domain, {
+            "fields": ["id", "account_id", "debit", "credit", "company_id"],
+            "order": "id asc", "limit": limit, "offset": len(lines_data),
+        })
+        if len(page) != limit:
+            raise ValueError("Incomplete journal population")
+        for line in page:
+            if line["id"] <= previous:
+                raise ValueError("Duplicate or unordered journal items")
+            previous = line["id"]
+        lines_data.extend(page)
+    if _call("account.move.line", "search_count", domain) != len(lines_data):
+        raise ValueError("Journal count changed during read")
+    if len({line["company_id"][0] for line in lines_data}) > 1:
+        raise ValueError("Select a single company for this trial balance")
 
     if not lines_data:
         return f"No posted journal items found for {date_from} → {date_to}."
@@ -251,9 +262,12 @@ def get_trial_balance(
         acc_id   = line["account_id"][0]
         acc_name = line["account_id"][1]
         if acc_id not in totals:
-            totals[acc_id] = {"code": "", "name": acc_name, "dr": 0.0, "cr": 0.0}
-        totals[acc_id]["dr"] += line["debit"]
-        totals[acc_id]["cr"] += line["credit"]
+            totals[acc_id] = {"code": "", "name": acc_name, "dr": Decimal(0), "cr": Decimal(0)}
+        for key, field in (("dr", "debit"), ("cr", "credit")):
+            value = Decimal(str(line[field]))
+            if not value.is_finite():
+                raise ValueError("Invalid journal amount")
+            totals[acc_id][key] += value
 
     # Fetch account codes
     acc_ids = list(totals.keys())
@@ -275,7 +289,7 @@ def get_trial_balance(
         f"{'Code':<14} {'Account Name':<42} {'Debit':>16} {'Credit':>16} {'Balance':>16}",
         "-" * 108,
     ]
-    grand_dr = grand_cr = 0.0
+    grand_dr = grand_cr = Decimal(0)
     for r in rows:
         bal = r["dr"] - r["cr"]
         out.append(

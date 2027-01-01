@@ -22,7 +22,10 @@ import xmlrpc.client
 import httpx
 from threading import local
 from urllib.parse import urlsplit
-from controls import population, open_items, report, scope
+if __package__:
+    from .controls import population, open_items, report, scope
+else:
+    from controls import population, open_items, report, scope
 from typing import Optional
 
 from dotenv import load_dotenv
@@ -32,7 +35,8 @@ from mcp.server.fastmcp import FastMCP
 # Config
 # ---------------------------------------------------------------------------
 
-load_dotenv(os.path.join(os.path.dirname(__file__), ".env"), interpolate=False)
+if not __package__:
+    load_dotenv(os.path.join(os.path.dirname(__file__), ".env"), interpolate=False)
 ODOO_URL = os.getenv("ODOO_URL", "").rstrip("/")
 ODOO_API = os.getenv("ODOO_API", "json2").strip().lower()
 ODOO_API_KEY = os.getenv("ODOO_API_KEY")

@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "odoo19-gl-mcp"
+version = "2.1.0.post1"
+description = "Read-only Odoo 19 accounting reports for MCP clients"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {file = "LICENSE"}
+dynamic = ["dependencies"]
+
+[project.urls]
+Repository = "https://github.com/Chezhira/odoo19-mcp-server"
+Issues = "https://github.com/Chezhira/odoo19-mcp-server/issues"
+
+[project.scripts]
+odoo-gl = "odoo_gl.cli:main"
+
+[tool.setuptools]
+packages = ["odoo_gl"]
+package-dir = {odoo_gl = "."}
+include-package-data = false
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}

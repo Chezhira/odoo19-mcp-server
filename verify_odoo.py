@@ -2,7 +2,10 @@
 
 import argparse
 from decimal import Decimal
-import server
+if __package__:
+    from . import server
+else:
+    import server
 
 
 def total(report, width):

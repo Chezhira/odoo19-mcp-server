@@ -1,6 +1,10 @@
-﻿.env
+.env
+.env.*
+!.env.example
 __pycache__/
-*.pyc
-*.pyo
+*.py[cod]
 .venv/
 venv/
+.pytest_cache/
+.ruff_cache/
+*.local.json

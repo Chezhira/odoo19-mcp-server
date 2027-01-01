@@ -19,6 +19,7 @@ Transport: stdio (for Claude Desktop / Claude Code)
 from decimal import Decimal
 import os
 import xmlrpc.client
+import httpx
 from threading import local
 from urllib.parse import urlsplit
 from controls import population, open_items, report, scope
@@ -33,6 +34,8 @@ from mcp.server.fastmcp import FastMCP
 
 load_dotenv(os.path.join(os.path.dirname(__file__), ".env"), interpolate=False)
 ODOO_URL = os.getenv("ODOO_URL", "").rstrip("/")
+ODOO_API = os.getenv("ODOO_API", "json2").strip().lower()
+ODOO_API_KEY = os.getenv("ODOO_API_KEY")
 ODOO_DB = os.getenv("ODOO_DB")
 ODOO_USER = os.getenv("ODOO_USER")
 ODOO_PASSWORD = os.getenv("ODOO_PASSWORD")
@@ -40,8 +43,14 @@ ODOO_PASSWORD = os.getenv("ODOO_PASSWORD")
 
 def _validate_config():
     url = urlsplit(ODOO_URL)
-    if not all((url.hostname, ODOO_DB, ODOO_USER, ODOO_PASSWORD)):
-        raise ValueError("Configure ODOO_URL, ODOO_DB, ODOO_USER and ODOO_PASSWORD locally")
+    if ODOO_API not in {"json2", "xmlrpc"}:
+        raise ValueError("ODOO_API must be json2 or xmlrpc")
+    if not url.hostname or not ODOO_DB:
+        raise ValueError("Configure ODOO_URL and ODOO_DB")
+    if ODOO_API == "json2" and not ODOO_API_KEY:
+        raise ValueError("JSON-2 requires ODOO_API_KEY")
+    if ODOO_API == "xmlrpc" and not (ODOO_USER and ODOO_PASSWORD):
+        raise ValueError("XML-RPC requires ODOO_USER and ODOO_PASSWORD")
     local = url.hostname in ("localhost", "127.0.0.1", "::1")
     if (
         url.username is not None
@@ -80,6 +89,37 @@ def _get_models():
     return _connections.models
 
 
+def _json_request(path, payload=None):
+    """Never follow redirects or disclose error bodies, keys or ledger data."""
+    headers = {"X-Odoo-Database": ODOO_DB, "Accept": "application/json"}
+    if payload is not None:
+        headers["Authorization"] = f"bearer {ODOO_API_KEY}"
+    if not hasattr(_connections, "http"):
+        _connections.http = httpx.Client(timeout=60, follow_redirects=False, trust_env=False)
+    try:
+        client = _connections.http
+        if payload is None:
+            response = client.get(ODOO_URL + path, headers=headers)
+        else:
+            response = client.post(ODOO_URL + path, headers=headers, json=payload)
+        response.raise_for_status()
+        return response.json(parse_float=Decimal)
+    except httpx.HTTPStatusError as exc:
+        raise RuntimeError(
+            f"Odoo JSON-2 HTTP {exc.response.status_code}. Check URL, database, API key and access."
+        ) from None
+    except (httpx.HTTPError, ValueError, UnicodeError, httpx.InvalidURL):
+        raise RuntimeError("Odoo JSON-2 connection failed or returned invalid JSON.") from None
+
+
+def odoo_major_version():
+    _validate_config()
+    if ODOO_API == "json2":
+        return _json_request("/web/version")["version_info"][0]
+    common = xmlrpc.client.ServerProxy(f"{ODOO_URL}/xmlrpc/2/common")
+    return common.version()["server_version_info"][0]
+
+
 def _call(model, method, domain, kwargs=None):
     _validate_config()
     if method not in {"search_read", "search_count"}:
@@ -87,6 +127,14 @@ def _call(model, method, domain, kwargs=None):
     options = dict(kwargs or {})
     if scope.get():
         options["context"] = {"allowed_company_ids": [scope.get()], "active_test": False}
+    if ODOO_API == "json2":
+        result = _json_request(f"/json/2/{model}/{method}", dict(options, domain=domain))
+        if method == "search_count":
+            if type(result) is not int or result < 0:
+                raise ValueError("Invalid Odoo count")
+        elif not isinstance(result, list) or not all(isinstance(row, dict) for row in result):
+            raise ValueError("Invalid Odoo rows")
+        return result
     try:
         return _get_models().execute_kw(
             ODOO_DB, _get_uid(), ODOO_PASSWORD, model, method, [domain], options

@@ -175,6 +175,7 @@ def test_dates_and_nonfinite(db):
 
 
 def test_credentials(monkeypatch):
+    monkeypatch.setattr(s, "ODOO_API", "xmlrpc")
     for key in ["ODOO_DB", "ODOO_USER", "ODOO_PASSWORD"]:
         monkeypatch.setattr(s, key, "test")
     monkeypatch.setattr(s, "ODOO_URL", "http://example.com")
@@ -231,6 +232,7 @@ def test_xmlrpc_roundtrip(monkeypatch):
             env={
                 "ODOO_URL": f"http://127.0.0.1:{port}",
                 "ODOO_DB": "test",
+                "ODOO_API": "xmlrpc",
                 "ODOO_USER": "reader",
                 "ODOO_PASSWORD": "demo",
             },

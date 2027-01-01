@@ -1,10 +1,10 @@
 # Odoo 19 GL MCP server
 
-Read-only finance tools for MCP clients over local stdio. The server connects to the configured Odoo XML-RPC endpoint. **V2 release candidate.** Verify against a test database before relying on the reports. An MCP skill alone does not install this server.
+Read-only finance tools for MCP clients over local stdio. **V2.1 release candidate.** JSON-2 is the default. XML-RPC remains available for existing installations. Verify against a test database before relying on the reports. An MCP skill alone does not install this server.
 
 ## Install
 
-Use Python 3.10+ (tested on 3.12) and an Odoo 19 instance with external RPC access. Odoo Online requires the Custom plan. See [Odoo RPC documentation](https://www.odoo.com/documentation/19.0/developer/reference/external_rpc_api.html).
+Use Python 3.10+ (tested on 3.12) and an Odoo 19 instance with external API access. Odoo Online requires the Custom plan. See [Odoo JSON-2 documentation](https://www.odoo.com/documentation/19.0/developer/reference/external_api.html).
 
 From the checked-out release directory, run these commands in PowerShell.
 
@@ -23,7 +23,18 @@ cp -n .env.example .env
 chmod 600 .env
 ```
 
-Fill in the four settings locally. Use an HTTPS base URL, database name, restricted login and API key in ODOO_PASSWORD. HTTP is allowed only on loopback for development. Existing environment variables override .env. Restart after changes. Use a dedicated read-only user with access to required companies, journals, accounts, partners, moves, move lines and partial reconciliations. Check record rules against independent totals. Never paste secrets into chat or commit them. Restrict access to .env on Windows through file properties.
+### Select the connection method
+
+Set ODOO_URL to the HTTPS base URL and ODOO_DB to the exact database name. Choose one mode in .env before starting the server.
+
+| ODOO_API | Credentials | Requests |
+| --- | --- | --- |
+| json2 (default) | ODOO_API_KEY for a dedicated reader | Bearer authentication at /json/2 with X-Odoo-Database. No login or password required. |
+| xmlrpc | ODOO_USER and ODOO_PASSWORD (use the reader's API key) | Legacy /xmlrpc/2 authentication and object calls. |
+
+**Upgrading V2** — add ODOO_API=xmlrpc to keep your existing setup, or move the API key into ODOO_API_KEY and select json2. A normal login password cannot serve as a JSON-2 key. Remove unused credentials. Refresh expiring keys locally. Restart after changes. No automatic protocol switching occurs on errors. JSON-2 uses a 60-second timeout per network operation and rejects redirects. Use the canonical HTTPS endpoint directly.
+
+HTTP is allowed only on loopback for development. Existing environment variables override .env. Restart after changes. Use a dedicated read-only user with access to required companies, journals, accounts, partners, moves, move lines and partial reconciliations. Check record rules against independent totals. Never paste secrets into chat or commit them. Restrict access to .env on Windows through file properties.
 
 ### Connect
 
@@ -69,7 +80,7 @@ Reads count rows before and after ordered pages and reject duplicate IDs or comp
 
 ## Verify before release
 
-Run `python -m pip install pytest` and `python -m pytest -q` using the environment above. Automated tests use synthetic data and a loopback XML-RPC service.
+Run `python -m pip install pytest` and `python -m pytest -q` using the environment above. Automated tests use synthetic data and mock JSON-2 requests and a loopback XML-RPC service.
 
 On a read-only Odoo 19 test copy choose a period with cash activity and open receivables. Obtain independent period debits and credits, closing bank/cash and signed aged receivables from Odoo using the same posted scope. Replace the illustrative figures below. The local command prints checks only. Avoid shared shell history for confidential figures.
 
@@ -77,8 +88,10 @@ On a read-only Odoo 19 test copy choose a period with cash activity and open rec
 python verify_odoo.py 1 2026-01-01 2026-01-31 --debit 15000 --credit 15000 --cash 3200 --receivables 840
 ```
 
-Require a zero exit code. Also compare a partial settlement spanning cutoff, partner statement, reconcilable account, ledger, posted move, VAT control codes, two reciprocal partners and company-specific chart against native reports. Check the same account code in two companies. Record differences privately. Repeat during a stable period and stop release on unexplained differences.
+The verifier uses the configured protocol, including the version check. Repeat with each configuration and the same database snapshot, reader permissions and inputs. Require a zero exit code in each run. Also compare a partial settlement spanning cutoff, partner statement, reconcilable account, ledger, posted move, VAT control codes, two reciprocal partners and company-specific chart against native reports. Check the same account code in two companies. Record differences privately. Repeat during a stable period and stop release on unexplained differences.
 
 ## License
 
 [MIT](LICENSE)
+
+See [the V2.1 test results](docs/v2.1-verification.md) for the two-company integration checks.

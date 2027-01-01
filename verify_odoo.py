@@ -1,7 +1,6 @@
 """Explicit, local acceptance check. Never executed on import or by CI."""
 
 import argparse
-import xmlrpc.client
 from decimal import Decimal
 import server
 
@@ -21,9 +20,7 @@ def main():
     for name in ("debit", "credit", "cash", "receivables"):
         p.add_argument("--" + name, type=Decimal, required=True)
     args = p.parse_args()
-    server._validate_config()
-    version = xmlrpc.client.ServerProxy(server.ODOO_URL + "/xmlrpc/2/common").version()
-    if version["server_version_info"][0] != 19:
+    if server.odoo_major_version() != 19:
         raise ValueError("Expected Odoo 19")
     period = (args.start, args.end, args.company)
     dr, cr, net = total(server.get_trial_balance(*period), 3)

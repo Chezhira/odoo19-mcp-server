@@ -1,6 +1,12 @@
 # Odoo 19 GL MCP server
 
-Read-only finance tools for MCP clients over local stdio. **V2.1 release candidate.** JSON-2 is the default. XML-RPC remains available for existing installations. Verify against a test database before relying on the reports. An MCP skill alone does not install this server.
+Read-only finance tools for MCP clients over local stdio. **V2.1.0** JSON-2 is the default. XML-RPC remains available for existing installations. Verify against a test database before relying on the reports. An MCP skill alone does not install this server.
+
+## Verified on Odoo 19 Community
+
+All 12 tools ran through both protocols. The 14 test scenarios returned identical text across JSON-2 and XML-RPC. Independent SQL checks covered 5,019 posted December lines in the primary company, including a customer settlement spanning year-end. The 27 automated tests also passed. [Review the test scope and results](docs/v2.1-verification.md).
+
+Odoo Online, Enterprise and Agensi delivery remain unverified. **Existing XML-RPC users** should set `ODOO_API=xmlrpc` before upgrading or configure the new JSON-2 key as described below.
 
 ## Install
 
@@ -78,7 +84,7 @@ All 12 tool names and positional argument order are retained. Credentials no lon
 
 Reads count rows before and after ordered pages and reject duplicate IDs or company mismatches. This does not guarantee snapshot isolation or detect every same-count edit. Use a quiet or frozen period. Large reports load into memory. Historical residuals use current posted lines and surviving partial matches dated by max_date, cross-checked against current Odoo residuals. Deleted matches, later reversals, FX rounding and changed source records can prevent reconstruction of a prior snapshot. Check against Odoo's own historical reports.
 
-## Verify before release
+## Verify your installation
 
 Run `python -m pip install pytest` and `python -m pytest -q` using the environment above. Automated tests use synthetic data and mock JSON-2 requests and a loopback XML-RPC service.
 
@@ -93,5 +99,3 @@ The verifier uses the configured protocol, including the version check. Repeat w
 ## License
 
 [MIT](LICENSE)
-
-See [the V2.1 test results](docs/v2.1-verification.md) for the two-company integration checks.
